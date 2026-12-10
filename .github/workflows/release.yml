@@ -28,8 +28,15 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Pin the developer folder and SDK too: some runner images point SDKROOT at a Command Line
+      # Tools SDK that isn't installed, which xcode-select alone doesn't override.
       - name: Use Xcode 27.1
-        run: sudo xcode-select -s /Applications/Xcode_27.1.app
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.1.app
+          echo "DEVELOPER_DIR=/Applications/Xcode_27.1.app/Contents/Developer" >> "$GITHUB_ENV"
+          SDK="$(DEVELOPER_DIR=/Applications/Xcode_27.1.app/Contents/Developer xcrun --sdk macosx --show-sdk-path)"
+          echo "SDKROOT=$SDK" >> "$GITHUB_ENV"
+          echo "SDK: $SDK"
 
       - name: Check the version
         run: |
