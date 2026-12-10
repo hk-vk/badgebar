@@ -359,12 +359,13 @@ final class StatusBarController: NSObject {
         let limit = history ? 200 : 60
         if history { NotificationHistory.shared.sync() }
         func load(_ bundleIDs: [String]?, limit: Int) -> [DeliveredNotification] {
-            history
+            if Demo.isOn { return Demo.notes(for: bundleIDs) }
+            return history
                 ? Array(NotificationHistory.shared.notes(for: bundleIDs).prefix(limit))
                 : NotificationDatabase.recent(for: bundleIDs, limit: limit)
         }
         let badges = monitor.badges
-        let canRead = Permissions.hasFullDiskAccess
+        let canRead = Demo.isOn || Permissions.hasFullDiskAccess
         let showContent = store.general.showMessageContent
         let fetch = canRead && showContent
 
@@ -415,6 +416,11 @@ final class StatusBarController: NSObject {
             for entry in monitor.entries where entry.badge != nil && seen.insert(entry.bundleID.lowercased()).inserted {
                 list.append((entry.bundleID, entry.name))
             }
+            if Demo.isOn {
+                for app in Demo.apps where app.badge != nil && seen.insert(app.bundleID.lowercased()).inserted {
+                    list.append((app.bundleID, app.name))
+                }
+            }
             for note in notes where seen.insert(note.bundleID.lowercased()).inserted {
                 list.append((resolveBundleID(note.bundleID), displayName(note.bundleID)))
             }
@@ -455,6 +461,13 @@ final class StatusBarController: NSObject {
             return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
         }
         return id
+    }
+
+    /// Demo mode: opens the first group's popover, for screenshots.
+    func showDemoGroup() {
+        guard let key = kinds.first(where: { if case .group = $0.value { true } else { false } })?.key,
+              let button = items[key]?.button else { return }
+        preview.toggle(key: key, button: button, content: previewContent(for: key))
     }
 
     // MARK: - Clicks

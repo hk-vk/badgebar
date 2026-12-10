@@ -7,7 +7,7 @@ import Sparkle
 @main
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    private let store = Store()
+    private let store = Demo.isOn ? Store(defaults: Demo.defaults) : Store()
     private let monitor = BadgeMonitor()
     private let router = SettingsRouter()
     private var statusBar: StatusBarController?
@@ -30,6 +30,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = makeMainMenu()
+        if Demo.isOn {
+            Demo.seed(store)
+            if let text = Demo.showsText { store.general.showMessageContent = text }
+        }
 
         // The bundle icon follows the system's icon style by itself; the App Icon setting can
         // pin the Dock and ⌘-Tab to the light or dark version instead.
@@ -67,6 +71,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             checkForUpdates: { [weak self] in self?.updater.checkForUpdates(nil) }
         )
         export = BadgeExport(store: store, monitor: monitor)
+        if Demo.opensGroup {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.statusBar?.showDemoGroup() }
+        }
 
         // macOS sometimes applies a fresh Accessibility grant only after a relaunch.
         // Do that for the user instead of asking them to quit and reopen.

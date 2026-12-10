@@ -16,6 +16,7 @@ final class BadgeMonitor: ObservableObject {
         for entry in entries {
             if let badge = entry.badge { result[entry.bundleID] = badge }
         }
+        if Demo.isOn { result.merge(Demo.badges) { _, demo in demo } }
         return result
     }
 

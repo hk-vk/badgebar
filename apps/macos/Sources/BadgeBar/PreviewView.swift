@@ -45,10 +45,6 @@ struct NotificationViewer: View {
         VStack(alignment: .leading, spacing: 12) {
             header
 
-            if case .group = model.scope, !model.apps.isEmpty {
-                quickLinks
-            }
-
             if model.showsContent && !model.canReadNotifications {
                 FullDiskAccessCard()
             }
@@ -62,6 +58,7 @@ struct NotificationViewer: View {
         .motionAware(.ui, value: expanded)
         .motionAware(.ui, value: showAll)
         .motionAware(.ui, value: store.cleared)
+        .onAppear { if let id = Demo.expanded { expanded.insert(id) } }
     }
 
     private var showContent: Bool { model.canReadNotifications && model.showsContent }
@@ -127,43 +124,10 @@ struct NotificationViewer: View {
                 if case let .app(bundleID) = model.scope {
                     Button("Open") { open(bundleID) }
                         .nativeButton(prominent: true)
-                } else {
-                    Button {
-                        close()
-                        openSettings()
-                    } label: {
-                        Image(systemName: "gearshape")
-                    }
-                    .nativeButton(shape: .circle)
-                    .help("Settings")
-                    .accessibilityLabel("Settings")
                 }
             }
             .controlSize(.small)
         }
-    }
-
-    // MARK: Quick links
-
-    /// One button per app in the group, plus Open All to bring every one of them up at once.
-    private var quickLinks: some View {
-        HStack(spacing: 6) {
-            ForEach(model.apps) { app in
-                Button { open(app.bundleID) } label: {
-                    AppIconView(bundleID: app.bundleID, size: 24)
-                }
-                .buttonStyle(.plain)
-                .help("Open \(app.name)")
-                .accessibilityLabel("Open \(app.name)")
-            }
-            Spacer(minLength: 8)
-            if model.apps.count > 1 {
-                Button("Open All") { openAll() }
-                    .nativeButton(prominent: true)
-                    .controlSize(.small)
-            }
-        }
-        .padding(.horizontal, 4)
     }
 
     private var summary: String {
@@ -226,66 +190,53 @@ struct NotificationViewer: View {
                 EmptyState(text: "No notifications", symbol: "bell.slash")
             } else {
                 FittedScrollView(maxHeight: 480) {
-                    VStack(alignment: .leading, spacing: 14) {
-                        ForEach(apps) { app in
-                            stack(for: app)
+                    VStack(spacing: 0) {
+                        ForEach(Array(apps.enumerated()), id: \.element.id) { index, app in
+                            if index > 0 {
+                                Rectangle().fill(Color.hairline.opacity(0.5)).frame(height: 0.5).padding(.leading, 46)
+                            }
+                            row(for: app)
                         }
                     }
+                    .padding(.vertical, 3)
+                    .contentCard(cornerRadius: 14)
                 }
             }
         }
     }
 
+    /// One line per app: its icon, name and count, and with message text on, its latest
+    /// message. Clicking a line with messages expands them; otherwise it opens the app.
     @ViewBuilder
-    private func stack(for app: AppNotifications) -> some View {
+    private func row(for app: AppNotifications) -> some View {
         let notes = visible(app)
-        let isExpanded = expanded.contains(app.bundleID)
+        let isExpanded = expanded.contains(app.bundleID) && !notes.isEmpty
 
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Text(app.name)
-                    .font(.subheadline.weight(.semibold))
-                if let badge = badge(for: app) { CountPill(badge: badge) }
-                Spacer()
-                if notes.count > 1 {
-                    Button(isExpanded ? "Show Less" : "\(notes.count - 1) More") { toggle(app.bundleID) }
-                        .nativeButton()
-                        .controlSize(.small)
-                        .font(.caption.weight(.medium))
-                }
-                if !notes.isEmpty || badge(for: app) != nil {
-                    ClearButton { markRead([app.bundleID]) }
-                        .help("Mark \(app.name) as read")
-                }
-            }
-            .padding(.horizontal, 4)
+        AppRow(
+            app: app,
+            latest: notes.first,
+            badge: badge(for: app),
+            showsChevron: showContent,
+            canExpand: !notes.isEmpty,
+            isExpanded: isExpanded,
+            onTap: { notes.isEmpty ? open(app.bundleID) : toggle(app.bundleID) },
+            onMarkRead: { markRead([app.bundleID]) }
+        )
 
-            if notes.isEmpty {
-                // A compact card for apps with a badge but nothing to preview.
-                Button { open(app.bundleID) } label: {
-                    HStack(spacing: 10) {
-                        AppIconView(bundleID: app.bundleID, size: 30)
-                        Text(app.isRunning ? "Open \(app.name) to see what's new" : "\(app.name) isn't running")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                    }
-                    .padding(10)
-                    .cardBackground()
-                }
-                .buttonStyle(.plain)
-            } else if isExpanded {
+        if isExpanded {
+            VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(notes.prefix(8).enumerated()), id: \.element.id) { index, note in
-                    card(note, app: app, unread: index < (badge(for: app)?.count ?? 0), showIcon: true)
-                        .transition(.move(edge: .top).combined(with: .opacity))
+                    card(note, app: app, unread: index < (badge(for: app)?.count ?? 0), showIcon: false)
                 }
-            } else {
-                StackedCard(depth: min(notes.count - 1, 2)) {
-                    card(notes[0], app: app, unread: (badge(for: app)?.count ?? 0) > 0, showIcon: true) {
-                        if notes.count > 1 { toggle(app.bundleID) } else { open(app.bundleID) }
-                    }
-                }
+                Button("Open \(app.name)") { open(app.bundleID) }
+                    .buttonStyle(.link)
+                    .font(.caption)
+                    .padding(.leading, 4)
             }
+            .padding(.horizontal, 10)
+            .padding(.top, 2)
+            .padding(.bottom, 10)
+            .transition(.opacity)
         }
     }
 
@@ -321,11 +272,6 @@ struct NotificationViewer: View {
     private func open(_ bundleID: String) {
         close()
         AppIcons.open(bundleID)
-    }
-
-    private func openAll() {
-        close()
-        model.apps.forEach { AppIcons.open($0.bundleID) }
     }
 }
 
@@ -417,29 +363,92 @@ struct NotificationCard: View {
     }
 }
 
-/// Shows a card with one or two cards peeking out underneath, like a collapsed notification stack.
-private struct StackedCard<Content: View>: View {
-    let depth: Int
-    @ViewBuilder var content: Content
+/// A line in a group or the all-apps list. On hover the count turns into a button that marks
+/// the app as read.
+private struct AppRow: View {
+    let app: AppNotifications
+    let latest: DeliveredNotification?
+    let badge: Badge?
+    /// Message text is on, so lines keep room for the chevron and the counts line up.
+    let showsChevron: Bool
+    let canExpand: Bool
+    let isExpanded: Bool
+    let onTap: () -> Void
+    let onMarkRead: () -> Void
+
+    @State private var hovering = false
 
     var body: some View {
-        content
-            .background(alignment: .bottom) {
-                ZStack(alignment: .bottom) {
-                    ForEach((1...max(depth, 1)).reversed(), id: \.self) { level in
-                        if level <= depth {
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .fill(Color(nsColor: .controlBackgroundColor))
-                                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.hairline.opacity(0.6), lineWidth: 0.5))
-                                .frame(height: 20)
-                                .padding(.horizontal, CGFloat(level) * 10)
-                                .offset(y: CGFloat(level) * 6)
-                                .opacity(1 - Double(level) * 0.25)
+        Button(action: onTap) {
+            HStack(spacing: 10) {
+                AppIconView(bundleID: app.bundleID, size: 26)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(app.name)
+                            .font(.callout.weight(.medium))
+                            .lineLimit(1)
+                        Spacer(minLength: 6)
+                        if let latest {
+                            Text(NotificationCard.time(latest.date))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize()
                         }
                     }
+                    if let latest {
+                        snippet(latest)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    } else if !app.isRunning {
+                        Text("Not running")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+
+                ZStack(alignment: .trailing) {
+                    if hovering && (badge != nil || latest != nil) {
+                        ClearButton(action: onMarkRead)
+                            .help("Mark \(app.name) as read")
+                    } else if let badge {
+                        CountPill(badge: badge)
+                    }
+                }
+                .frame(minWidth: 22, alignment: .trailing)
+
+                if showsChevron {
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .frame(width: 8)
+                        .opacity(canExpand ? 1 : 0)
                 }
             }
-            .padding(.bottom, CGFloat(depth) * 6)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.primary.opacity(hovering ? 0.05 : 0))
+                    .padding(.horizontal, 3)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.feedback, value: hovering)
+        .help(canExpand ? (isExpanded ? "Hide messages" : "Show messages") : "Open \(app.name)")
+    }
+
+    /// "Sender: message", with the sender in bold.
+    private func snippet(_ note: DeliveredNotification) -> Text {
+        let sender = note.title.isEmpty ? note.subtitle : note.title
+        let message = note.body.isEmpty ? (note.title.isEmpty ? "" : note.subtitle) : note.body
+        if sender.isEmpty { return Text(message) }
+        if message.isEmpty { return Text(sender) }
+        return Text(sender).fontWeight(.semibold) + Text(" \(message)")
     }
 }
 
