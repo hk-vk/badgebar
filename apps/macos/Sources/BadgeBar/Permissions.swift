@@ -7,7 +7,7 @@ enum Permissions {
     static var hasAccessibility: Bool { DockReader.isTrusted }
 
     /// Optional: lets BadgeBar read Notification Center's database for message previews.
-    static var hasFullDiskAccess: Bool { NotificationDatabase.isReadable }
+    static var hasFullDiskAccess: Bool { NotificationDatabase.hasAccess }
 
     static func requestAccessibility() {
         DockReader.requestTrust()

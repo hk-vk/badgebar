@@ -368,6 +368,7 @@ final class StatusBarController: NSObject {
         let canRead = Demo.isOn || Permissions.hasFullDiskAccess
         let showContent = store.general.showMessageContent
         let fetch = canRead && showContent
+        let missing = fetch && !Demo.isOn && NotificationDatabase.isMissing
 
         func apps(_ list: [(bundleID: String, name: String)], notes: [DeliveredNotification]) -> [AppNotifications] {
             list.map { app in
@@ -391,7 +392,8 @@ final class StatusBarController: NSObject {
                 canReadNotifications: canRead,
                 showsContent: showContent,
                 recent: fetch && !history ? recentHistory(for: bundleID) : [],
-                includesRead: history
+                includesRead: history,
+                databaseMissing: missing
             )
 
         case let .group(id):
@@ -405,7 +407,8 @@ final class StatusBarController: NSObject {
                 apps: sortByActivity(list),
                 canReadNotifications: canRead,
                 showsContent: showContent,
-                includesRead: history
+                includesRead: history,
+                databaseMissing: missing
             )
 
         case .main:
@@ -430,7 +433,8 @@ final class StatusBarController: NSObject {
                 apps: sortByActivity(apps(list, notes: notes)),
                 canReadNotifications: canRead,
                 showsContent: showContent,
-                includesRead: history
+                includesRead: history,
+                databaseMissing: missing
             )
         }
     }

@@ -26,6 +26,8 @@ struct ViewerModel {
     var recent: [DeliveredNotification] = []
     /// History: also lists notifications already marked as read.
     var includesRead = false
+    /// Full Disk Access is granted but Notification Center's database file is missing.
+    var databaseMissing = false
 }
 
 /// A Notification Center–style viewer used for hover previews, groups, and the all-apps list.
@@ -47,6 +49,8 @@ struct NotificationViewer: View {
 
             if model.showsContent && !model.canReadNotifications {
                 FullDiskAccessCard()
+            } else if model.showsContent && model.databaseMissing {
+                MissingDatabaseCard()
             }
 
             content
@@ -526,6 +530,37 @@ private struct FullDiskAccessCard: View {
                 Button("Allow in System Settings…") { Permissions.openFullDiskAccessSettings() }
                     .nativeButton()
                     .controlSize(.small)
+            }
+        }
+        .padding(12)
+        .contentCard()
+    }
+}
+
+private struct MissingDatabaseCard: View {
+    @State private var restarted = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.bubble.fill")
+                .font(.title3)
+                .foregroundStyle(.tint)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Messages can't be read right now").font(.subheadline.weight(.semibold))
+                Text(restarted
+                     ? "Restarted. New notifications will show here as they arrive."
+                     : "macOS lost its notification history. Restarting Notification Center fixes it. Notifications already received can't be recovered.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !restarted {
+                    Button("Restart Notification Center") {
+                        NotificationDatabase.restartService()
+                        restarted = true
+                    }
+                    .nativeButton()
+                    .controlSize(.small)
+                }
             }
         }
         .padding(12)

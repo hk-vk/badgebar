@@ -28,6 +28,30 @@ enum NotificationDatabase {
         return true
     }
 
+    /// Whether BadgeBar has Full Disk Access. Notification Center's folder can only be listed
+    /// with it, so this stays true even when the database file itself is missing.
+    static var hasAccess: Bool {
+        isReadable || (try? FileManager.default.contentsOfDirectory(atPath: container.path)) != nil
+    }
+
+    /// Full Disk Access is granted but the database file is gone. This happens on macOS 27 after
+    /// Notification Center resets its database: it doesn't create a new one until it restarts.
+    static var isMissing: Bool { !isReadable && hasAccess }
+
+    /// Restarts Notification Center's background service, which recreates a missing database.
+    /// launchd starts it again straight away. It ignores a normal quit, so it's killed.
+    static func restartService() {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
+        process.arguments = ["-9", "usernoted"]
+        try? process.run()
+    }
+
+    private static var container: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Group Containers/group.com.apple.usernoted")
+    }
+
     /// The most recent notifications for the given apps (or all apps when nil), newest first.
     static func recent(for bundleIDs: [String]?, limit: Int = 6) -> [DeliveredNotification] {
         query(for: bundleIDs, after: nil, limit: limit).notes
