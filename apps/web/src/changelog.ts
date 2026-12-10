@@ -38,5 +38,8 @@ export async function releases(): Promise<Release[]> {
       const version = heading.trim();
       return { version, date: when.get(version), html: marked.parse(rest.join('\n'), { async: false }) };
     })
-    .filter((r) => /^\d+\.\d+/.test(r.version));
+    .filter((r) => /^\d+\.\d+/.test(r.version))
+    // A section is added before its release is tagged, so hide versions GitHub hasn't
+    // published yet. If GitHub couldn't be reached, show every version rather than none.
+    .filter((r) => when.size === 0 || r.date);
 }

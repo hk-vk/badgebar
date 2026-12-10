@@ -208,7 +208,7 @@ final class StatusBarController: NSObject {
 
         // macOS places each new item to the left of the existing ones, so create right to left.
         for spec in specs.reversed() where items[spec.key] == nil {
-            items[spec.key] = makeItem(key: spec.key, autosaveName: "BadgeBar.\(spec.key)")
+            items[spec.key] = makeItem(key: spec.key, autosaveName: "\(Self.namePrefix).\(spec.key)")
         }
 
         for spec in specs {
@@ -229,6 +229,10 @@ final class StatusBarController: NSObject {
 
     /// Copies of each item's spot in the menu bar, by autosave name.
     private static let savedPositionsKey = "savedStatusItemPositions"
+
+    /// macOS remembers each item's spot by its autosave name. Demo mode uses its own names so
+    /// moving its icons doesn't move the real ones.
+    private static let namePrefix = Demo.isOn ? "BadgeBar.demo" : "BadgeBar"
 
     private static func positionKey(_ name: String) -> String {
         "NSStatusItem Preferred Position \(name)"
@@ -273,7 +277,7 @@ final class StatusBarController: NSObject {
     /// Shows app and group items in the menu bar slots, left to right in the given order.
     private func assignSlots(_ order: [String]) {
         while slots.count < order.count {
-            slots.append(makeItem(key: "", autosaveName: "BadgeBar.slot.\(slots.count)"))
+            slots.append(makeItem(key: "", autosaveName: "\(Self.namePrefix).slot.\(slots.count)"))
         }
         while slots.count > order.count, let slot = slots.popLast() {
             NSStatusBar.system.removeStatusItem(slot)
@@ -661,6 +665,14 @@ final class StatusBarController: NSObject {
             menu.addItem(ClosureMenuItem("Allow Full Disk Access to See Messages…") {
                 Permissions.requestFullDiskAccess()
             })
+            return
+        }
+        if NotificationDatabase.isMissing {
+            let note = NSMenuItem(title: "Messages Can't Be Read Right Now", action: nil, keyEquivalent: "")
+            note.isEnabled = false
+            menu.addItem(note)
+            menu.addItem(ClosureMenuItem("Restart Notification Center") { NotificationDatabase.restartService() })
+            addRecentItems(bundleID: bundleID, limit: min(limit, Self.recentLimit), to: menu)
             return
         }
         if notes.isEmpty {

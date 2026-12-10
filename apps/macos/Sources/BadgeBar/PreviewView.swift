@@ -405,7 +405,7 @@ private struct AppRow: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
-                    } else if !app.isRunning {
+                    } else if showsChevron && !app.isRunning {
                         Text("Not running")
                             .font(.caption)
                             .foregroundStyle(.tertiary)
@@ -444,6 +444,10 @@ private struct AppRow: View {
         .onHover { hovering = $0 }
         .animation(.feedback, value: hovering)
         .help(canExpand ? (isExpanded ? "Hide messages" : "Show messages") : "Open \(app.name)")
+        // The ✕ only appears on hover, so keyboard and VoiceOver users get it as an action.
+        .accessibilityAction(named: "Mark \(app.name) as Read") {
+            if badge != nil || latest != nil { onMarkRead() }
+        }
     }
 
     /// "Sender: message", with the sender in bold.
