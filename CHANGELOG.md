@@ -2,6 +2,11 @@
 
 What changed in each release of BadgeBar. The release workflow copies a version's section into its GitHub release notes, so add one before tagging.
 
+## 0.4.1
+
+- **A cleaner group menu.** Clicking a group shows each app once, with its icon, name and unread count in a single list. The row of icons at the top and the "Open … to see what's new" lines are gone. With Show message text in previews on, each app also shows its latest message, and clicking it expands the rest. Hover over an app to mark it as read. (#11)
+- **No more asking for Full Disk Access you already gave.** macOS sometimes loses its notification database and doesn't make a new one until Notification Center restarts. BadgeBar used to take that as a missing permission. It now says what happened and offers to restart Notification Center for you.
+
 ## 0.4.0
 
 - **Click again to hide.** Clicking the icon of the app you're using hides it, so one click opens an app and the next puts it away. An app in front with no window open gets a window back instead. Turn it off under Menu Bar ▸ Clicking Icons in Settings.
