@@ -6,10 +6,13 @@ interface Post {
   url: string;
   frontmatter: { title: string; description: string; published: string };
 }
-const posts = Object.values(import.meta.glob<Post>('./*.md', { eager: true })).sort((a, b) =>
+const posts = Object.values(
+  import.meta.glob<Post>(['./*.md', '../compare/*.md'], { eager: true }),
+).sort((a, b) =>
   b.frontmatter.published.localeCompare(a.frontmatter.published),
 );
-const slug = (url: string) => url.replace(/^.*\/blog\//, '');
+// Page addresses without the leading slash, such as blog/hide-dock-mac.
+const path = (url: string) => url.replace(/^.*?\/(blog|compare)\//, '$1/');
 ---
 
 <Legal
@@ -21,7 +24,7 @@ const slug = (url: string) => url.replace(/^.*\/blog\//, '');
       posts.map((post) => (
         <li>
           <h2>
-            <a href={asset(`blog/${slug(post.url)}/`)}>{post.frontmatter.title}</a>
+            <a href={asset(`${path(post.url)}/`)}>{post.frontmatter.title}</a>
           </h2>
           <p>{post.frontmatter.description}</p>
         </li>

@@ -67,7 +67,7 @@ const jsonLd = {
     <main class="legal post mx-auto max-w-[680px] px-5 pt-12 pb-16 sm:px-8 sm:pt-16">
       <h1 class="display">{title}</h1>
       <p class="legal-updated">
-        {date(published)}{updated && updated !== published && <> · Updated {date(updated)}</>}
+        {updated ? `Last updated ${date(updated)}` : date(published)}
       </p>
       <slot />
 
