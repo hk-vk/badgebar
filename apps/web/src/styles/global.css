@@ -673,3 +673,6 @@ span.fx-shimmer:not(.absolute):not(.shimmer-icon) {
 
 /* Brand marks inlined from SVG files, such as the Sponsor heart. */
 .brand svg { display: block; width: 100%; height: 100%; }
+
+/* The header's Support menu: no disclosure triangle. */
+.support summary::-webkit-details-marker { display: none; }
