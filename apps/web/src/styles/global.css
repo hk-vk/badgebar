@@ -670,3 +670,6 @@ span.fx-shimmer:not(.absolute):not(.shimmer-icon) {
     transition-duration: 1ms !important;
   }
 }
+
+/* Brand marks inlined from SVG files, such as the Sponsor heart. */
+.brand svg { display: block; width: 100%; height: 100%; }

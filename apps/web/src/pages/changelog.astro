@@ -1,0 +1,37 @@
+---
+import Legal from '../layouts/Legal.astro';
+import { asset } from '../components/store';
+import { coffee, sponsor } from '../site';
+import { releases } from '../changelog';
+
+const repo = import.meta.env.PUBLIC_REPO_URL || 'https://github.com/hk-vk/badgebar';
+const all = await releases();
+const description = `What's new in each version of BadgeBar, the free, open source app that puts your Mac apps' unread counts in the menu bar. Latest: ${all[0]?.version}.`;
+const day = (d: Date) => d.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
+const iso = (d: Date) => d.toISOString().slice(0, 10);
+---
+
+<Legal title="Changelog" description={description}>
+  <p>
+    What's new in each version of BadgeBar. The app updates itself, or
+    <a href={`${repo}/releases/latest`}>download the latest release</a>. Enjoying it?
+    <a href={coffee}>Buy me a coffee</a> or <a href={sponsor}>sponsor on GitHub</a>.
+  </p>
+
+  {all.map((r) => (
+    <section id={`v${r.version}`} class="release">
+      <h2><a href={`#v${r.version}`}>{r.version}</a></h2>
+      {r.date && <time datetime={iso(r.date)}>{day(r.date)}</time>}
+      <div set:html={r.html} />
+    </section>
+  ))}
+
+  <p class="more"><a href={asset('')}>Get BadgeBar</a> · <a href={`${repo}/releases`}>All releases on GitHub</a></p>
+</Legal>
+
+<style>
+  .release { scroll-margin-top: 24px; border-top: 1px solid var(--color-line); margin-top: 36px; padding-top: 4px; }
+  .release h2 a { color: inherit; text-decoration: none; }
+  .release time { display: block; margin-top: -6px; margin-bottom: 12px; font-size: 14px; color: var(--color-muted); }
+  .more { margin-top: 40px; }
+</style>

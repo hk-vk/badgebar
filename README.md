@@ -19,6 +19,11 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/sponsors/hk-vk"><img src="https://img.shields.io/github/sponsors/hk-vk?label=Sponsor&logo=GitHub&color=ea4aaa" alt="Sponsor on GitHub"></a>
+  <a href="https://buymeacoffee.com/hkvk"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-ffdd00?logo=buymeacoffee&logoColor=black" alt="Buy me a coffee"></a>
+</p>
+
+<p align="center">
   <img src="docs/media/menubar.jpg" alt="The menu bar with three app icons showing unread counts of 12, 3 and 2, and a dimmed icon with nothing new" width="720">
 </p>
 

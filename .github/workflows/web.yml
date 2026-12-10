@@ -3,7 +3,7 @@ name: Website
 on:
   push:
     branches: [main]
-    paths: ['apps/web/**', 'pnpm-lock.yaml', '.github/workflows/web.yml']
+    paths: ['apps/web/**', 'CHANGELOG.md', 'pnpm-lock.yaml', '.github/workflows/web.yml']
   workflow_dispatch:
 
 permissions:
@@ -32,6 +32,8 @@ jobs:
           SITE_URL: https://badgebar.hari.works
           SITE_BASE: /
           PUBLIC_REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+          # Release dates for /changelog.
+          GH_TOKEN: ${{ github.token }}
       # Releases carry their signed feed as an asset. Keeping it with the release makes the
       # feed and archive atomic; every website deployment picks up the latest published feed.
       - name: Include the latest update feed

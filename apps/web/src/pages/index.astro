@@ -8,6 +8,8 @@ import Install from '../components/Install.astro';
 import ThemeScript from '../components/ThemeScript.astro';
 import Footer from '../components/Footer.astro';
 import { asset, iconFor } from '../components/store';
+import { coffee, sponsor } from '../site';
+import heartIcon from '../brand/heart.svg?raw';
 
 // The deploy workflow sets this from the repository it runs in, so forks link to themselves.
 const repo = import.meta.env.PUBLIC_REPO_URL || 'https://github.com/hk-vk/badgebar';
@@ -80,6 +82,7 @@ const facts = [
         BadgeBar
       </a>
       <nav class="flex items-center gap-5 text-[15px]">
+        <a href={asset('changelog/')} class="hidden text-muted hover:text-ink sm:inline">Changelog</a>
         <a href={repo} class="text-muted hover:text-ink">GitHub</a>
         <a href="#get" class="btn btn-primary btn-small">Download</a>
       </nav>
@@ -106,6 +109,11 @@ const facts = [
         <p class="mt-4 text-sm text-muted">
           Free and open source. Needs macOS 14 or later.<br />
           No Homebrew? <a class="link" href={download}>Download the app</a>
+        </p>
+        <p class="mt-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-sm text-muted">
+          <span>Like BadgeBar?</span>
+          <a href={coffee} class="inline-flex items-center gap-1.5 text-ink transition-opacity hover:opacity-70"><img src={asset('brand/buymeacoffee.png')} alt="" width="16" height="16" class="size-4 rounded-[4px]" />Buy me a coffee</a>
+          <a href={sponsor} class="inline-flex items-center gap-1.5 text-ink transition-opacity hover:opacity-70"><span class="brand size-[14px] text-[#db61a2]" set:html={heartIcon} />Sponsor on GitHub</a>
         </p>
 
         <div class="mt-12 text-left sm:mt-14">
