@@ -34,9 +34,23 @@ enum NotificationDatabase {
         isReadable || (try? FileManager.default.contentsOfDirectory(atPath: container.path)) != nil
     }
 
-    /// Full Disk Access is granted but the database file is gone. This happens on macOS 27 after
-    /// Notification Center resets its database: it doesn't create a new one until it restarts.
-    static var isMissing: Bool { !isReadable && hasAccess }
+    /// Full Disk Access is granted but the database file is gone, or is there with no tables in
+    /// it. This happens on macOS 27 after Notification Center resets its database: it doesn't
+    /// set up a new one until it restarts.
+    static var isMissing: Bool { isReadable ? hasNoTables(at: url) : hasAccess }
+
+    /// Whether the database opens fine but was never set up. Any error, such as the file being
+    /// locked, counts as no, so a brief hiccup isn't mistaken for a lost database.
+    static func hasNoTables(at url: URL) -> Bool {
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { return false }
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        let sql = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'record'"
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return false }
+        return sqlite3_step(statement) == SQLITE_DONE
+    }
 
     /// Restarts Notification Center's background service, which recreates a missing database.
     /// launchd starts it again straight away. It ignores a normal quit, so it's killed.
