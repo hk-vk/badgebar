@@ -56,6 +56,12 @@ final class StatusBarController: NSObject {
     private var slots: [NSStatusItem] = []
     /// Slot numbers from left to right, as last seen on screen.
     private var slotOrder: [Int] = []
+    /// Places new auto items next to the added icons. Set until they're in place.
+    private var autoSearch: AutoItemSearch?
+    /// Auto items from left to right.
+    private var autoOrder: [String] = []
+    /// When to stop holding back auto items for the added icons to appear on screen.
+    private var autoDeadline: Date?
     private var cancellables: Set<AnyCancellable> = []
 
     init(
@@ -206,10 +212,19 @@ final class StatusBarController: NSObject {
 
         assignSlots(specs.map(\.key).filter(Self.isOrdered))
 
+        autoOrder = specs.map(\.key).filter(Self.isAuto)
+        let addsAuto = autoOrder.contains { items[$0] == nil }
+        let waiting = addsAuto && !prepareAutoPlacement(specs)
+
         // macOS places each new item to the left of the existing ones, so create right to left.
         for spec in specs.reversed() where items[spec.key] == nil {
-            items[spec.key] = makeItem(key: spec.key, autosaveName: "\(Self.namePrefix).\(spec.key)")
+            if Self.isAuto(spec.key) {
+                if !waiting { items[spec.key] = makeAutoItem(key: spec.key) }
+            } else {
+                items[spec.key] = makeItem(key: spec.key, autosaveName: "\(Self.namePrefix).\(spec.key)")
+            }
         }
+        if addsAuto, !waiting { checkAutoPlacement() }
 
         for spec in specs {
             guard let item = items[spec.key] else { continue }
@@ -264,6 +279,112 @@ final class StatusBarController: NSObject {
               let position = (defaults.dictionary(forKey: savedPositionsKey) as? [String: Double])?[name]
         else { return }
         defaults.set(position, forKey: key)
+    }
+
+    // MARK: - Auto items
+
+    private static let autoOffsetKey = "autoItemOffset"
+    private static let autoGenerationKey = "autoItemGeneration"
+
+    private static func isAuto(_ key: String) -> Bool { key.hasPrefix("auto.") }
+
+    private static var autoOffset: CGFloat {
+        get { UserDefaults.standard.object(forKey: autoOffsetKey) as? Double ?? AutoItemSearch.defaultOffset }
+        set { UserDefaults.standard.set(Double(newValue), forKey: autoOffsetKey) }
+    }
+
+    /// Starts placing new auto items. Returns false when they have to wait: for the added icons to
+    /// appear on screen (e.g. at launch), or for earlier auto items to be in place.
+    private func prepareAutoPlacement(_ specs: [Spec]) -> Bool {
+        guard autoSearch == nil else { return false }
+        let shown = specs.filter { Self.isOrdered($0.key) && $0.visible }.compactMap { items[$0.key] }
+        guard !shown.isEmpty else { return true }
+        if let anchor = Self.leftmost(of: shown) {
+            autoSearch = AutoItemSearch(anchor: anchor.frame, screen: anchor.screen, offset: Self.autoOffset)
+            autoDeadline = nil
+            return true
+        }
+
+        let deadline = autoDeadline ?? Date(timeIntervalSinceNow: 2)
+        autoDeadline = deadline
+        guard Date() < deadline else { return true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.rebuild() }
+        return false
+    }
+
+    /// The leftmost item that's on screen, and its screen. Items macOS isn't showing report a
+    /// placeholder with no height, and ones a menu bar hider pushed away are off screen.
+    private static func leftmost(of items: [NSStatusItem]) -> (frame: NSRect, screen: NSRect)? {
+        items.compactMap { item in
+            guard let frame = item.button?.window?.frame, frame.height > 0,
+                  let screen = NSScreen.screens.first(where: { $0.frame.minX...$0.frame.maxX ~= frame.midX })
+            else { return nil }
+            return (frame, screen.frame)
+        }
+        .min { $0.frame.minX < $1.frame.minX }
+    }
+
+    /// Items given the same position line up leftwards in the order they're created.
+    private func makeAutoItem(key: String) -> NSStatusItem {
+        let generation = UserDefaults.standard.integer(forKey: Self.autoGenerationKey)
+        let name = "\(Self.namePrefix).\(key)" + (generation > 0 ? ".\(generation)" : "")
+        // macOS forgets this when an item is removed, so it's set for every new one.
+        if let autoSearch {
+            UserDefaults.standard.set(Double(autoSearch.position), forKey: Self.positionKey(name))
+        }
+        return makeItem(key: key, autosaveName: name)
+    }
+
+    /// Looks at where new auto items landed once macOS has laid them out, and adds them again if
+    /// they're not next to the added icons.
+    private func checkAutoPlacement(waited: TimeInterval = 0) {
+        guard autoSearch != nil else { return }
+        let interval = 0.1
+        DispatchQueue.main.asyncAfter(deadline: .now() + interval) { [weak self] in
+            guard let self, var search = self.autoSearch else { return }
+            let auto = self.autoOrder.compactMap { self.items[$0] }
+            guard !auto.isEmpty, let anchor = Self.leftmost(of: self.slots.filter(\.isVisible)) else {
+                self.finishAutoPlacement()
+                return
+            }
+            // Frames arrive a moment after an item is added, and move while the others make room.
+            let frames = auto.compactMap { $0.button?.window?.frame }.filter { $0.height > 0 }
+            let settled = frames.count == auto.count && waited >= 0.3
+            guard settled || waited >= 1 else {
+                self.checkAutoPlacement(waited: waited + interval)
+                return
+            }
+
+            let outcome = search.landed(settled ? frames : nil, anchor: anchor.frame)
+            self.autoSearch = search
+            if outcome != .placed { self.replaceAutoItems() }
+            if outcome == .retry {
+                self.checkAutoPlacement()
+            } else {
+                Self.autoOffset = search.offset
+                self.finishAutoPlacement()
+            }
+        }
+    }
+
+    /// Lets auto items that had to wait in.
+    private func finishAutoPlacement() {
+        autoSearch = nil
+        rebuild()
+    }
+
+    /// Adds the auto items again under new names, because macOS puts an item it has already placed
+    /// back where it was.
+    private func replaceAutoItems() {
+        let defaults = UserDefaults.standard
+        defaults.set(defaults.integer(forKey: Self.autoGenerationKey) + 1, forKey: Self.autoGenerationKey)
+        let keys = autoOrder.filter { items[$0] != nil }
+        for key in keys {
+            if preview.anchorKey == key { preview.close() }
+            if let item = items.removeValue(forKey: key) { NSStatusBar.system.removeStatusItem(item) }
+        }
+        for key in keys.reversed() { items[key] = makeAutoItem(key: key) }
+        rebuild()
     }
 
     // MARK: - Order

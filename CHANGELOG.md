@@ -2,6 +2,10 @@
 
 What changed in each release of BadgeBar. The release workflow copies a version's section into its GitHub release notes, so add one before tagging.
 
+## Unreleased
+
+- **Other badged apps appear next to the ones you added.** With Show other apps while they have a badge on, their icons used to appear at the far left of the menu bar, where macOS hides them when it's crowded. They now appear just left of your added apps. (#12)
+
 ## 0.4.1
 
 - **A cleaner group menu.** Clicking a group shows each app once, with its icon, name and unread count in a single list. The row of icons at the top and the "Open … to see what's new" lines are gone. With Show message text in previews on, each app also shows its latest message, and clicking it expands the rest. Hover over an app to mark it as read. (#11)
