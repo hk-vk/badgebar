@@ -62,6 +62,8 @@ final class StatusBarController: NSObject {
     private weak var autoSearchAnchor: NSStatusItem?
     /// Where the search says to put the auto items that are waiting.
     private var autoFound: AutoItemSearch.Spot?
+    /// A spot derived from the anchor slot's stored preferred position, used before saving.
+    private var autoDirect: AutoItemSearch.Spot?
     /// Auto items that were added while no added icon was on screen, so they could be anywhere.
     private var autoUnplaced: Set<String> = []
     /// Auto items there was no room for, and when to look again.
@@ -240,14 +242,20 @@ final class StatusBarController: NSObject {
 
         // macOS places each new item to the left of the existing ones, so create right to left.
         for spec in specs.reversed() where items[spec.key] == nil {
+            let length = ceil(spec.image.size.width) + Self.itemPadding
             if Self.isAuto(spec.key) {
-                if !holdsAuto || Self.movedAutoItems[spec.key] != nil { items[spec.key] = makeAutoItem(key: spec.key) }
+                if !holdsAuto || Self.movedAutoItems[spec.key] != nil {
+                    items[spec.key] = makeAutoItem(key: spec.key, length: length)
+                }
             } else {
-                items[spec.key] = makeItem(key: spec.key, autosaveName: "\(Self.namePrefix).\(spec.key)")
+                items[spec.key] = makeItem(key: spec.key, autosaveName: "\(Self.namePrefix).\(spec.key)", length: length)
             }
         }
 
-        if !holdsAuto { autoFound = nil }
+        if !holdsAuto {
+            autoFound = nil
+            autoDirect = nil
+        }
 
         for spec in specs {
             guard let item = items[spec.key] else { continue }
@@ -260,7 +268,8 @@ final class StatusBarController: NSObject {
             if !effects.isAnimating(spec.key) { item.button?.image = spec.image }
             // A fixed width that hugs the image. Variable-length items add generous padding on
             // both sides, which spreads several badge icons too far apart.
-            item.length = ceil(spec.image.size.width) + Self.itemPadding
+            let length = ceil(spec.image.size.width) + Self.itemPadding
+            if item.length != length { item.length = length }
             item.button?.toolTip = spec.tooltip
             item.button?.setAccessibilityLabel(spec.tooltip)
             if item.isVisible != spec.visible { Self.setVisible(spec.visible, item) }
@@ -305,10 +314,31 @@ final class StatusBarController: NSObject {
     private static func restorePosition(of name: String) {
         let defaults = UserDefaults.standard
         let key = positionKey(name)
-        guard defaults.object(forKey: key) == nil,
-              let position = (defaults.dictionary(forKey: savedPositionsKey) as? [String: Double])?[name]
-        else { return }
-        defaults.set(position, forKey: key)
+        guard defaults.object(forKey: key) == nil else { return }
+        let saved = (defaults.dictionary(forKey: savedPositionsKey) as? [String: Double])?[name]
+        defaults.set(saved ?? farLeft, forKey: key)
+    }
+
+    /// Left of all other items, where macOS puts new ones anyway. Without any position, macOS moves
+    /// an item far to the right whenever another item that has one is added.
+    private static let farLeft: Double = 10_000
+
+    /// Reads an item's stored preferred position from macOS, or from our backup while hidden.
+    private static func storedPosition(of name: String) -> CGFloat? {
+        let defaults = UserDefaults.standard
+        if let position = defaults.object(forKey: positionKey(name)) as? Double, position > 0 {
+            return CGFloat(position)
+        }
+        if let saved = defaults.dictionary(forKey: savedPositionsKey) as? [String: Double],
+           let position = saved[name], position > 0 {
+            return CGFloat(position)
+        }
+        return nil
+    }
+
+    private static func storedAnchor(of item: NSStatusItem) -> AutoItemSearch.Anchor? {
+        guard let name = item.autosaveName, let position = storedPosition(of: name) else { return nil }
+        return .init(name: name, position: position)
     }
 
     // MARK: - Dragging
@@ -382,6 +412,7 @@ final class StatusBarController: NSObject {
     // MARK: - Auto items
 
     private static let autoSpotKey = "autoItemSpot"
+    private static let autoAnchorKey = "autoItemAnchor"
     private static let autoGenerationKey = "autoItemGeneration"
 
     private static func isAuto(_ key: String) -> Bool { key.hasPrefix("auto.") }
@@ -393,6 +424,25 @@ final class StatusBarController: NSObject {
             return .init(position: saved[0], gap: saved[1])
         }
         set { UserDefaults.standard.set(newValue.map { [Double($0.position), Double($0.gap)] }, forKey: autoSpotKey) }
+    }
+
+    /// The anchor slot and stored preferred position `autoSpot` was verified against.
+    private static var autoAnchor: AutoItemSearch.Anchor? {
+        get {
+            guard let saved = UserDefaults.standard.dictionary(forKey: autoAnchorKey),
+                  let name = saved["name"] as? String,
+                  let position = saved["position"] as? Double
+            else { return nil }
+            return .init(name: name, position: CGFloat(position))
+        }
+        set {
+            if let newValue {
+                let dict: [String: Any] = ["name": newValue.name, "position": Double(newValue.position)]
+                UserDefaults.standard.set(dict, forKey: autoAnchorKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: autoAnchorKey)
+            }
+        }
     }
 
     /// Part of auto items' autosave names. macOS puts an item it has already placed back where it
@@ -444,32 +494,97 @@ final class StatusBarController: NSObject {
             return true
         }
 
-        let shown = added.compactMap { items[$0.key] }.filter { ($0.button?.window?.frame.height ?? 0) > 0 }
-        if shown.count < added.count {
+        if autoFound != nil {
+            autoWait = nil
+            autoUnplaced.subtract(pending)
+            // It needs no check, but items that are somewhere else have to be added again.
+            removeAutoItems(pending)
+            return true
+        }
+
+        let addedSlots = added.compactMap { items[$0.key] }
+        let shown = addedSlots.filter { ($0.button?.window?.frame.height ?? 0) > 0 }
+        let visibleSlots = addedSlots.compactMap { slot -> (name: String, position: CGFloat?)? in
+            guard let name = slot.autosaveName else { return nil }
+            return (name: name, position: Self.storedPosition(of: name))
+        }
+
+        var onScreen = shown.count == added.count ? Self.leftmost(of: shown) : nil
+        var plan = AutoItemSearch.plan(
+            savedSpot: Self.autoSpot,
+            savedAnchor: Self.autoAnchor,
+            onScreenAnchor: onScreen.map {
+                (name: $0.item.autosaveName, position: $0.item.autosaveName.flatMap(Self.storedPosition(of:)))
+            },
+            visibleSlots: visibleSlots
+        )
+
+        if plan == .waitForAnchor {
             let keys = added.map(\.key) + pending
             if autoWait?.keys != keys { autoWait = (keys, Date(timeIntervalSinceNow: 2)) }
             if let autoWait, Date() < autoWait.until {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.rebuild() }
                 return false
             }
-        }
-        guard let anchor = Self.leftmost(of: shown) else {
-            autoUnplaced.formUnion(pending)
-            return true
+            guard let anchor = Self.leftmost(of: shown) else {
+                autoWait = nil
+                autoUnplaced.formUnion(pending)
+                return true
+            }
+            onScreen = anchor
+            plan = AutoItemSearch.plan(
+                savedSpot: Self.autoSpot,
+                savedAnchor: Self.autoAnchor,
+                onScreenAnchor: (
+                    name: anchor.item.autosaveName,
+                    position: anchor.item.autosaveName.flatMap(Self.storedPosition(of:))
+                ),
+                visibleSlots: visibleSlots
+            )
         }
 
         autoWait = nil
-        autoUnplaced.subtract(pending)
-        if autoFound != nil {
-            // It needs no check, but items that are somewhere else have to be added again.
-            removeAutoItems(pending)
-        } else if let spot = Self.autoSpot {
-            checkAutoItems(pending, at: spot)
-        } else {
+        switch plan {
+        case .waitForAnchor:
+            return false
+        case let .useSaved(spot):
+            if autoWithoutRoom.isSuperset(of: pending),
+               pending.allSatisfy({ items[$0] != nil }),
+               Date() < autoRetry {
+                return true
+            }
+            autoUnplaced.subtract(pending)
+            checkAutoItems(pending, at: spot, saveOnSuccess: false, waitForSlots: onScreen == nil)
+            return true
+        case let .tryDirect(spot, bumpsGeneration):
+            if !bumpsGeneration, autoWithoutRoom.isSuperset(of: pending),
+               pending.allSatisfy({ items[$0] != nil }),
+               Date() < autoRetry {
+                return true
+            }
+            autoUnplaced.subtract(pending)
+            if bumpsGeneration {
+                Self.autoSpot = nil
+                Self.autoAnchor = nil
+                Self.autoGeneration += 1
+                autoWithoutRoom.removeAll()
+                removeAutoItems(pending)
+            } else if pending.contains(where: { items[$0] != nil }) {
+                Self.autoGeneration += 1
+                removeAutoItems(pending)
+            }
+            autoDirect = spot
+            checkAutoItems(pending, at: spot, saveOnSuccess: true, waitForSlots: onScreen == nil)
+            return true
+        case .search:
+            guard let anchor = onScreen ?? Self.leftmost(of: shown) else {
+                autoUnplaced.formUnion(pending)
+                return true
+            }
+            autoUnplaced.subtract(pending)
             startAutoSearch(for: pending, anchor: anchor)
             return false
         }
-        return true
     }
 
     /// The leftmost item that's on screen, and its screen. Items macOS isn't showing report a
@@ -493,46 +608,55 @@ final class StatusBarController: NSObject {
     }
 
     /// Items given the same position line up leftwards in the order they're created.
-    private func makeAutoItem(key: String) -> NSStatusItem {
-        if let name = Self.movedAutoItems[key] { return makeItem(key: key, autosaveName: name) }
+    private func makeAutoItem(key: String, length: CGFloat) -> NSStatusItem {
+        if let name = Self.movedAutoItems[key] { return makeItem(key: key, autosaveName: name, length: length) }
         let generation = Self.autoGeneration
         let name = "\(Self.namePrefix).\(key)" + (generation > 0 ? ".\(generation)" : "")
         // macOS forgets this when an item is removed, so it's set for every new one.
-        if let position = (autoFound ?? Self.autoSpot)?.position {
+        if let position = (autoFound ?? autoDirect ?? Self.autoSpot)?.position {
             UserDefaults.standard.set(Double(position), forKey: Self.positionKey(name))
         }
-        return makeItem(key: key, autosaveName: name)
+        return makeItem(key: key, autosaveName: name, length: length)
     }
 
     /// Calls back once macOS has laid out the items `current` returns: when all of them are on
     /// screen and nothing moves any more, or after a second. Waits for the user to finish dragging.
     private func whenLaidOut(
-        _ current: @escaping () -> [NSStatusItem], waited: TimeInterval = 0, last: [NSRect] = [],
+        _ current: @escaping () -> [NSStatusItem], waitForSlots: Bool = false,
+        waited: TimeInterval = 0, last: [NSRect] = [],
         then done: @escaping () -> Void
     ) {
         let interval = 0.05
         DispatchQueue.main.asyncAfter(deadline: .now() + interval) { [weak self] in
             guard let self else { return }
             guard !self.checkArranging() else {
-                self.whenLaidOut(current, then: done)
+                self.whenLaidOut(current, waitForSlots: waitForSlots, then: done)
                 return
             }
             let items = current()
             let frames = Self.frames(of: items)
-            let all = frames + Self.frames(of: self.slots)
-            let settled = frames.count == items.count && all == last && waited >= 0.15
+            let visibleSlots = self.slots.filter(\.isVisible)
+            let slotFrames = Self.frames(of: visibleSlots)
+            let all = frames + slotFrames
+            let slotsReady = !waitForSlots || slotFrames.count == visibleSlots.count
+            let settled = frames.count == items.count && slotsReady && all == last && waited >= 0.15
             if settled || waited >= 1 {
                 done()
             } else {
-                self.whenLaidOut(current, waited: waited + interval, last: all, then: done)
+                self.whenLaidOut(current, waitForSlots: waitForSlots, waited: waited + interval, last: all, then: done)
             }
         }
     }
 
     /// Makes sure auto items added at the last spot are next to the added icons. They aren't when
     /// the added icons were moved since; then takes them out and looks for a new spot.
-    private func checkAutoItems(_ pending: [String], at spot: AutoItemSearch.Spot) {
-        whenLaidOut({ [weak self] in pending.compactMap { self?.items[$0] } }) { [weak self] in
+    private func checkAutoItems(
+        _ pending: [String],
+        at spot: AutoItemSearch.Spot,
+        saveOnSuccess: Bool = false,
+        waitForSlots: Bool = false
+    ) {
+        whenLaidOut({ [weak self] in pending.compactMap { self?.items[$0] } }, waitForSlots: waitForSlots) { [weak self] in
             guard let self else { return }
             let moved = Self.movedAutoItems
             let keys = pending.filter { self.items[$0] != nil && moved[$0] == nil }
@@ -548,10 +672,26 @@ final class StatusBarController: NSObject {
                 frames, existing: self.autoFrames(except: keys), anchor: anchor.frame, gap: spot.gap
             ) {
                 self.autoWithoutRoom.subtract(keys)
+                if saveOnSuccess { Self.autoSpot = spot }
+                Self.autoAnchor = Self.storedAnchor(of: anchor.item)
             } else if self.autoWithoutRoom.isSuperset(of: keys), Date() < self.autoRetry {
                 self.autoUnplaced.formUnion(keys)
             } else {
-                self.startAutoSearch(for: keys, anchor: anchor)
+                let anchorPos = anchor.item.autosaveName.flatMap(Self.storedPosition(of:))
+                let directPos = anchorPos.map { AutoItemSearch.directSpot(leftOf: $0).position }
+                if let directPos, directPos != spot.position {
+                    self.startAutoSearch(for: keys, anchor: anchor, initialPosition: directPos)
+                } else if frames.count <= 1 {
+                    let existing = self.autoFrames(except: keys)
+                    self.startAutoSearch(
+                        for: keys,
+                        anchor: anchor,
+                        initialPosition: spot.position,
+                        initialLanding: (frame: frames.first, existing: existing)
+                    )
+                } else {
+                    self.startAutoSearch(for: keys, anchor: anchor)
+                }
             }
         }
     }
@@ -565,13 +705,34 @@ final class StatusBarController: NSObject {
     }
 
     /// Takes these auto items out and looks for a spot to add them at.
-    private func startAutoSearch(for keys: [String], anchor: (item: NSStatusItem, frame: NSRect, screen: NSRect)) {
+    private func startAutoSearch(
+        for keys: [String],
+        anchor: (item: NSStatusItem, frame: NSRect, screen: NSRect),
+        initialPosition: CGFloat? = nil,
+        initialLanding: (frame: NSRect?, existing: [NSRect])? = nil
+    ) {
         removeAutoItems(keys)
         autoWithoutRoom.subtract(keys)
         Self.autoGeneration += 1
-        autoSearch = AutoItemSearch(anchor: anchor.frame, screen: anchor.screen)
+        var search = AutoItemSearch(anchor: anchor.frame, screen: anchor.screen, initialPosition: initialPosition)
         autoSearchAnchor = anchor.item
         hasDragged = false
+        if let initialLanding {
+            switch search.landed(initialLanding.frame, existing: initialLanding.existing, anchor: anchor.frame) {
+            case .tryNext:
+                break
+            case let .found(spot):
+                Self.autoSpot = spot
+                Self.autoAnchor = Self.storedAnchor(of: anchor.item)
+                finishAutoSearch(at: spot)
+                return
+            case .noRoom:
+                let spot = Self.autoSpot ?? .init(position: AutoItemSearch.estimate(anchor: anchor.frame, screen: anchor.screen))
+                finishAutoSearch(at: spot, hasRoom: false)
+                return
+            }
+        }
+        autoSearch = search
         continueAutoSearch()
     }
 
@@ -593,7 +754,10 @@ final class StatusBarController: NSObject {
             }
             // What's known so far is no use when the added icons have moved.
             guard anchor.item === self.autoSearchAnchor, !self.hasDragged else {
-                self.startAutoSearch(for: [], anchor: anchor)
+                let direct = anchor.item.autosaveName
+                    .flatMap(Self.storedPosition(of:))
+                    .map { AutoItemSearch.directSpot(leftOf: $0).position }
+                self.startAutoSearch(for: [], anchor: anchor, initialPosition: direct)
                 return
             }
             let step = search.landed(landed, existing: self.autoFrames(), anchor: anchor.frame)
@@ -603,6 +767,7 @@ final class StatusBarController: NSObject {
                 self.continueAutoSearch()
             case let .found(spot):
                 Self.autoSpot = spot
+                Self.autoAnchor = Self.storedAnchor(of: anchor.item)
                 self.finishAutoSearch(at: spot)
             case .noRoom:
                 let spot = Self.autoSpot ?? .init(position: AutoItemSearch.estimate(anchor: anchor.frame, screen: anchor.screen))
@@ -654,15 +819,35 @@ final class StatusBarController: NSObject {
 
     /// Reads the slots' left-to-right order from the screen when macOS reports real, distinct
     /// positions. Otherwise (items hidden by a menu bar hider, or placeholder geometry) keeps
-    /// the last known order, with new slots on the left, where macOS adds them.
+    /// the last known order, or falls back to stored preferred positions before first layout.
     private func updateSlotOrder() {
         let frames = slots.map { $0.button?.window?.frame ?? .zero }
+        let positions = slots.map { $0.autosaveName.flatMap(Self.storedPosition(of:)) }
+        slotOrder = Self.slotOrder(frames: frames, storedPositions: positions, previous: slotOrder)
+    }
+
+    /// Left-to-right slot indices: real screen frames when distinct, else previous order (new
+    /// slots on the left), or stored preferred positions descending before first layout.
+    nonisolated static func slotOrder(
+        frames: [NSRect],
+        storedPositions: [CGFloat?],
+        previous: [Int]
+    ) -> [Int] {
         if frames.allSatisfy({ $0.height > 0 }), Set(frames.map(\.minX)).count == frames.count {
-            slotOrder = slots.indices.sorted { frames[$0].minX < frames[$1].minX }
-        } else {
-            let known = slotOrder.filter { $0 < slots.count }
-            slotOrder = slots.indices.filter { !known.contains($0) }.reversed() + known
+            return frames.indices.sorted { frames[$0].minX < frames[$1].minX }
         }
+        if previous.isEmpty {
+            return frames.indices.sorted { a, b in
+                switch (storedPositions[a], storedPositions[b]) {
+                case let (pa?, pb?) where pa != pb: return pa > pb
+                case (nil, _?): return true
+                case (_?, nil): return false
+                default: return a > b
+                }
+            }
+        }
+        let known = previous.filter { $0 < frames.count }
+        return frames.indices.filter { !known.contains($0) }.reversed() + known
     }
 
     /// Earlier versions re-added items under a new name each time they were arranged, which
@@ -678,8 +863,12 @@ final class StatusBarController: NSObject {
         defaults.removeObject(forKey: "statusItemGeneration")
     }
 
-    private func makeItem(key: String, autosaveName: String) -> NSStatusItem {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    private func makeItem(
+        key: String,
+        autosaveName: String,
+        length: CGFloat = NSStatusItem.variableLength
+    ) -> NSStatusItem {
+        let item = NSStatusBar.system.statusItem(withLength: length)
         // macOS remembers each item's spot by this name, and reads it when the name is set.
         Self.restorePosition(of: autosaveName)
         item.autosaveName = autosaveName

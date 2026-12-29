@@ -116,4 +116,163 @@ final class AutoItemSearchTests: XCTestCase {
     func testIgnoresIconsTheUserMoved() {
         XCTAssertTrue(AutoItemSearch.isPlaced([icon(at: 967)], existing: [icon(at: 1033), icon(at: 200)], anchor: anchor))
     }
+
+    // MARK: - Direct placement and launch planning
+
+    func testDirectSpotLandsImmediatelyLeftOfAnchorWithoutProbes() {
+        let bar = MenuBar(positions: [180, 225, 248, 285, 288, 310, 350], added: 3)
+        let spot = AutoItemSearch.directSpot(leftOf: 285)
+        let landing = bar.adding(at: spot.position)
+        XCTAssertEqual(bar.positions.filter { $0 <= spot.position }.count, 4)
+        XCTAssertTrue(AutoItemSearch.isPlaced([landing.icon], anchor: landing.anchor))
+    }
+
+    func testRelaunchWithSavedSpotPlacesImmediatelyBeforeLayout() {
+        let saved = AutoItemSearch.Spot(position: 286, gap: 0)
+        let savedAnchor = AutoItemSearch.Anchor(name: "BadgeBar.slot.1", position: 285)
+        let plan = AutoItemSearch.plan(
+            savedSpot: saved,
+            savedAnchor: savedAnchor,
+            onScreenAnchor: nil,
+            visibleSlots: [(name: "BadgeBar.slot.0", position: 500), (name: "BadgeBar.slot.1", position: 285)]
+        )
+        // Keeps the saved spot even if another slot has a larger position (e.g. behind a hider).
+        XCTAssertEqual(plan, .useSaved(saved))
+    }
+
+    func testRelaunchWithoutSavedSpotUsesStoredSlotPositionsBeforeLayout() {
+        let plan = AutoItemSearch.plan(
+            savedSpot: nil,
+            savedAnchor: nil,
+            onScreenAnchor: nil,
+            visibleSlots: [(name: "BadgeBar.slot.0", position: 220), (name: "BadgeBar.slot.1", position: 285)]
+        )
+        XCTAssertEqual(plan, .tryDirect(AutoItemSearch.directSpot(leftOf: 285), bumpsGeneration: false))
+    }
+
+    func testFirstLaunchWithoutStoredPositionsWaitsThenSearches() {
+        let beforeLayout = AutoItemSearch.plan(
+            savedSpot: nil,
+            savedAnchor: nil,
+            onScreenAnchor: nil,
+            visibleSlots: [(name: "BadgeBar.slot.0", position: nil)]
+        )
+        XCTAssertEqual(beforeLayout, .waitForAnchor)
+
+        let afterLayoutWithoutPos = AutoItemSearch.plan(
+            savedSpot: nil,
+            savedAnchor: nil,
+            onScreenAnchor: (name: "BadgeBar.slot.0", position: nil),
+            visibleSlots: [(name: "BadgeBar.slot.0", position: nil)]
+        )
+        XCTAssertEqual(afterLayoutWithoutPos, .search)
+
+        let afterLayoutWithPos = AutoItemSearch.plan(
+            savedSpot: nil,
+            savedAnchor: nil,
+            onScreenAnchor: (name: "BadgeBar.slot.0", position: 285),
+            visibleSlots: [(name: "BadgeBar.slot.0", position: 285)]
+        )
+        XCTAssertEqual(afterLayoutWithPos, .tryDirect(AutoItemSearch.directSpot(leftOf: 285), bumpsGeneration: false))
+    }
+
+    func testMovingAddedIconsSkipsStaleSpotAndBumpsGeneration() {
+        let saved = AutoItemSearch.Spot(position: 285.25, gap: 0)
+        let savedAnchor = AutoItemSearch.Anchor(name: "BadgeBar.slot.0", position: 285)
+
+        let movedSameSlot = AutoItemSearch.plan(
+            savedSpot: saved,
+            savedAnchor: savedAnchor,
+            onScreenAnchor: (name: "BadgeBar.slot.0", position: 420),
+            visibleSlots: [(name: "BadgeBar.slot.0", position: 420)]
+        )
+        XCTAssertEqual(movedSameSlot, .tryDirect(AutoItemSearch.directSpot(leftOf: 420), bumpsGeneration: true))
+
+        let newLeftmostSlot = AutoItemSearch.plan(
+            savedSpot: saved,
+            savedAnchor: savedAnchor,
+            onScreenAnchor: (name: "BadgeBar.slot.1", position: 340),
+            visibleSlots: [(name: "BadgeBar.slot.0", position: 285), (name: "BadgeBar.slot.1", position: 340)]
+        )
+        XCTAssertEqual(newLeftmostSlot, .tryDirect(AutoItemSearch.directSpot(leftOf: 340), bumpsGeneration: true))
+
+        let relaunchAfterMove = AutoItemSearch.plan(
+            savedSpot: saved,
+            savedAnchor: savedAnchor,
+            onScreenAnchor: nil,
+            visibleSlots: [(name: "BadgeBar.slot.0", position: 420)]
+        )
+        XCTAssertEqual(relaunchAfterMove, .tryDirect(AutoItemSearch.directSpot(leftOf: 420), bumpsGeneration: true))
+    }
+
+    func testUpgradeWithoutSavedAnchorReusesNearbySpotAndReplacesFarSpot() {
+        let saved = AutoItemSearch.Spot(position: 286, gap: 0)
+        let nearby = AutoItemSearch.plan(
+            savedSpot: saved,
+            savedAnchor: nil,
+            onScreenAnchor: (name: "BadgeBar.slot.0", position: 285),
+            visibleSlots: [(name: "BadgeBar.slot.0", position: 285)]
+        )
+        XCTAssertEqual(nearby, .useSaved(saved))
+
+        let far = AutoItemSearch.plan(
+            savedSpot: saved,
+            savedAnchor: nil,
+            onScreenAnchor: (name: "BadgeBar.slot.0", position: 420),
+            visibleSlots: [(name: "BadgeBar.slot.0", position: 420)]
+        )
+        XCTAssertEqual(far, .tryDirect(AutoItemSearch.directSpot(leftOf: 420), bumpsGeneration: true))
+    }
+
+    func testInitialPositionFindsSpotOnFirstProbe() {
+        let bar = MenuBar(positions: [180, 225, 248, 285, 288, 310, 350], added: 3)
+        var search = AutoItemSearch(
+            anchor: bar.frame(bar.added),
+            screen: screen,
+            initialPosition: AutoItemSearch.directSpot(leftOf: 285).position
+        )
+        let landing = bar.adding(at: search.position)
+        let step = search.landed(landing.icon, anchor: landing.anchor)
+        XCTAssertEqual(step, .found(AutoItemSearch.directSpot(leftOf: 285)))
+        XCTAssertEqual(search.attempts, 1)
+    }
+
+    func testSeededHiddenLandingGivesUpAfterTwoMoreProbes() {
+        var search = AutoItemSearch(anchor: anchor, screen: screen, initialPosition: 285.25)
+        XCTAssertEqual(search.landed(nil, anchor: anchor), .tryNext)
+        XCTAssertEqual(search.position, 185.25)
+        XCTAssertEqual(search.landed(nil, anchor: anchor), .tryNext)
+        XCTAssertEqual(search.landed(nil, anchor: anchor), .noRoom)
+    }
+
+    func testStopsWhenClampedAtMinimumPosition() {
+        var search = AutoItemSearch(anchor: anchor, screen: screen, initialPosition: 1)
+        let step = search.landed(icon(at: 900), anchor: anchor)
+        XCTAssertEqual(step, .found(AutoItemSearch.Spot(position: 1, gap: 67)))
+        XCTAssertEqual(search.attempts, 1)
+    }
+
+    func testSlotOrderUsesStoredPositionsBeforeFirstLayout() {
+        let empty = [NSRect.zero, .zero, .zero]
+        XCTAssertEqual(
+            StatusBarController.slotOrder(frames: empty, storedPositions: [200, 350, 280], previous: []),
+            [1, 2, 0]
+        )
+        // New slots without stored positions go on the left, matching macOS creation order.
+        XCTAssertEqual(
+            StatusBarController.slotOrder(frames: empty, storedPositions: [200, 350, nil], previous: []),
+            [2, 1, 0]
+        )
+        // Once an order is known, hidden/placeholder frames keep it with new slots on the left.
+        XCTAssertEqual(
+            StatusBarController.slotOrder(frames: empty, storedPositions: [200, 350, 280], previous: [0, 1]),
+            [2, 0, 1]
+        )
+        // Real distinct screen frames win over stored positions.
+        let real = [icon(at: 1066), icon(at: 1000), icon(at: 1033)]
+        XCTAssertEqual(
+            StatusBarController.slotOrder(frames: real, storedPositions: [350, 200, 280], previous: [0, 2, 1]),
+            [1, 2, 0]
+        )
+    }
 }
