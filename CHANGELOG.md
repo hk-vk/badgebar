@@ -2,10 +2,10 @@
 
 What changed in each release of BadgeBar. The release workflow copies a version's section into its GitHub release notes, so add one before tagging.
 
-## Unreleased
+## 0.4.2
 
-- **Other badged apps appear next to the ones you added.** With Show other apps while they have a badge on, their icons used to appear at the far left of the menu bar, where macOS hides them when it's crowded. They now appear just left of your added apps. (#12)
-- **Icons hold still while you ⌘-drag them.** BadgeBar no longer updates its icons in the middle of a drag, which made them shake.
+- **Other badged apps appear next to the ones you added.** With Show other apps while they have a badge on, their icons used to appear at the far left of the menu bar, where macOS hides them when it's crowded. They now appear just left of your added apps, and one you ⌘-drag somewhere else stays there. (#12)
+- BadgeBar waits until you let go before updating its icons while you ⌘-drag one.
 
 ## 0.4.1
 

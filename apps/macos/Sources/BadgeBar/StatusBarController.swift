@@ -228,7 +228,7 @@ final class StatusBarController: NSObject {
         let wanted = Set(specs.map(\.key))
         for (key, item) in items where !wanted.contains(key) {
             if preview.anchorKey == key { preview.close() }
-            if Self.movedAutoItems[key] != nil { Self.saveMovedPosition(of: item, key: key) }
+            if Self.movedAutoItems[key] != nil { Self.saveMovedPosition(of: item) }
             // Slots are reused or removed in `assignSlots`.
             if !Self.isOrdered(key) { NSStatusBar.system.removeStatusItem(item) }
             items[key] = nil
@@ -459,16 +459,12 @@ final class StatusBarController: NSObject {
         set { UserDefaults.standard.set(newValue, forKey: "autoItemsMoved") }
     }
 
-    /// Keeps the spot of an auto item the user dragged, which macOS forgets once it's removed. When
-    /// macOS didn't note the new spot, the item goes next to the added icons again.
-    private static func saveMovedPosition(of item: NSStatusItem, key: String) {
+    /// Keeps the position of an auto item the user dragged, for when it's added again. macOS also has
+    /// its own record of where it was dropped, by the item's name, and prefers that.
+    private static func saveMovedPosition(of item: NSStatusItem) {
         guard let name = item.autosaveName,
-              let position = UserDefaults.standard.object(forKey: positionKey(name)) as? Double,
-              position != autoSpot.map({ Double($0.position) })
-        else {
-            movedAutoItems[key] = nil
-            return
-        }
+              let position = UserDefaults.standard.object(forKey: positionKey(name)) as? Double
+        else { return }
         savePosition(position, of: name)
     }
 
