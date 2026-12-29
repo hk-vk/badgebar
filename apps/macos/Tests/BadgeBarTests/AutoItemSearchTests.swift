@@ -22,72 +22,73 @@ final class AutoItemSearchTests: XCTestCase {
         }
     }
 
-    /// Runs a search to its end. Returns the index the icon ends up at, how often it was added,
-    /// and what to start from next time.
-    private func place(
-        in bar: MenuBar, last: AutoItemSearch.Result = .init()
-    ) -> (index: Int, tries: Int, result: AutoItemSearch.Result?) {
-        var search = AutoItemSearch(anchor: bar.frame(bar.added), screen: screen, last: last)
-        for tries in 1...50 {
+    /// Runs a search to its end. Returns the index the spot is at and the spot.
+    private func search(_ bar: MenuBar) throws -> (index: Int, spot: AutoItemSearch.Spot) {
+        var search = AutoItemSearch(anchor: bar.frame(bar.added), screen: screen)
+        for _ in 1...50 {
             let landing = bar.adding(at: search.position)
-            let outcome = search.landed([landing.icon], anchor: landing.anchor)
-            if outcome == .retry { continue }
-            return (bar.positions.filter { $0 <= search.position }.count, tries, search.result)
+            switch search.landed(landing.icon, anchor: landing.anchor) {
+            case .tryNext: continue
+            case let .found(spot): return (bar.positions.filter { $0 <= spot.position }.count, spot)
+            case .noRoom: XCTFail("no room"); throw CancellationError()
+            }
         }
         XCTFail("never finished")
-        return (-1, 50, nil)
+        throw CancellationError()
     }
 
     private let anchor = NSRect(x: 1000, y: 923, width: 33, height: 33)
 
     private func icon(at x: CGFloat) -> NSRect { NSRect(x: x, y: 923, width: 33, height: 33) }
 
-    func testFirstTryWhenPositionsAreAsExpected() {
-        let placed = place(in: MenuBar(positions: [180, 225, 248, 288, 310, 350], added: 5))
-        XCTAssertEqual(placed.index, 6)
-        XCTAssertEqual(placed.tries, 1)
+    func testFindsTheSpotLeftOfTheAddedIcon() throws {
+        XCTAssertEqual(try search(MenuBar(positions: [180, 225, 248, 288, 310, 350], added: 5)).index, 6)
     }
 
-    func testFindsANarrowGapBetweenOtherIcons() {
+    func testFindsANarrowGapBetweenOtherIcons() throws {
         // As on a real menu bar: only 285 up to 288 is between the added icon and the next one.
-        let bar = MenuBar(positions: [180, 225, 248, 285, 288, 310, 350], added: 3)
-        for offset: CGFloat in [-200, 0, 61, 160, 300] {
-            XCTAssertEqual(place(in: bar, last: .init(offset: offset)).index, 4, "from offset \(offset)")
-        }
+        let around: [CGFloat] = [180, 225, 248, 285, 288, 310, 350]
+        XCTAssertEqual(try search(MenuBar(positions: around, added: 3)).index, 4)
+        // Far from what the distance suggests, on either side.
+        XCTAssertEqual(try search(MenuBar(positions: around.map { $0 - 170 }, added: 3)).index, 4)
+        XCTAssertEqual(try search(MenuBar(positions: around.map { $0 + 300 }, added: 3)).index, 4)
     }
 
-    func testRemembersWhatWorked() throws {
-        let bar = MenuBar(positions: [180, 225, 248, 285, 288, 310, 350], added: 3)
-        XCTAssertEqual(place(in: bar, last: try XCTUnwrap(place(in: bar).result)).tries, 1)
+    func testASpotStaysGoodWhenIconsOnTheRightComeAndGo() throws {
+        let spot = try search(MenuBar(positions: [180, 225, 248, 285, 288, 310], added: 3)).spot
+        let landing = MenuBar(positions: [225, 285, 288, 310], added: 1).adding(at: spot.position)
+        XCTAssertTrue(AutoItemSearch.isPlaced([landing.icon], anchor: landing.anchor))
     }
 
-    func testSettlesOnTheLeftOnceWhenThereIsNoGap() throws {
+    func testSettlesOnTheLeftWhenThereIsNoGap() throws {
         let bar = MenuBar(positions: [180, 285, 285, 285, 310], added: 1)
-        let first = place(in: bar)
-        XCTAssertEqual(first.index, 4)
-        let second = place(in: bar, last: try XCTUnwrap(first.result))
-        XCTAssertEqual(second.index, 4)
-        XCTAssertEqual(second.tries, 1)
+        let found = try search(bar)
+        XCTAssertEqual(found.index, 4)
+        let landing = bar.adding(at: found.spot.position)
+        XCTAssertTrue(AutoItemSearch.isPlaced([landing.icon], anchor: landing.anchor, gap: found.spot.gap))
+        XCTAssertFalse(AutoItemSearch.isPlaced([landing.icon], anchor: landing.anchor))
     }
 
-    func testNoRoomLeavesTheEstimateAlone() {
+    func testGivesUpWhenThereIsNoRoom() {
         var search = AutoItemSearch(anchor: anchor, screen: screen)
-        let start = search.position
         var tries = 1
-        while tries < 50, search.landed([], anchor: anchor) == .retry { tries += 1 }
-        XCTAssertLessThan(tries, 6)
-        XCTAssertEqual(search.position, start)
-        XCTAssertNil(search.result)
+        while tries < 50, search.landed(nil, anchor: anchor) == .tryNext { tries += 1 }
+        XCTAssertLessThan(tries, 5)
+    }
+
+    func testIconsStackedOnEachOtherAreHidden() {
+        var search = AutoItemSearch(anchor: anchor, screen: screen)
+        XCTAssertEqual(search.landed(anchor, anchor: anchor), .tryNext)
+        XCTAssertEqual(search.landed(anchor, anchor: anchor), .tryNext)
+        XCTAssertEqual(search.landed(anchor, anchor: anchor), .noRoom)
     }
 
     func testFindsAnIconHiddenBehindAnExistingOne() {
-        var search = AutoItemSearch(anchor: anchor, screen: screen)
-        XCTAssertEqual(search.landed([icon(at: 300)], existing: [icon(at: 967)], anchor: anchor), .retry)
-        XCTAssertEqual(search.landed([icon(at: 934)], existing: [icon(at: 967)], anchor: anchor), .placed)
+        XCTAssertFalse(AutoItemSearch.isPlaced([icon(at: 300)], existing: [icon(at: 967)], anchor: anchor))
+        XCTAssertTrue(AutoItemSearch.isPlaced([icon(at: 934)], existing: [icon(at: 967)], anchor: anchor))
     }
 
     func testIgnoresIconsTheUserMoved() {
-        var search = AutoItemSearch(anchor: anchor, screen: screen)
-        XCTAssertEqual(search.landed([icon(at: 967)], existing: [icon(at: 1033), icon(at: 200)], anchor: anchor), .placed)
+        XCTAssertTrue(AutoItemSearch.isPlaced([icon(at: 967)], existing: [icon(at: 1033), icon(at: 200)], anchor: anchor))
     }
 }

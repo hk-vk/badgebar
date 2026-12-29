@@ -6,104 +6,87 @@ import AppKit
 /// macOS orders menu bar items by a "preferred position" that grows towards the left. It's close
 /// to an item's distance from the screen's right edge, but not the same, and macOS doesn't say
 /// what it is for items already there. So this starts from an estimate, and narrows it down from
-/// where the icons land.
+/// where a blank item lands.
 struct AutoItemSearch {
-    enum Outcome {
-        /// The icons are where they belong.
-        case placed
-        /// Add the icons again at `position`, and check again.
-        case retry
-        /// No position puts them right beside the added icons. Add them at `position`, the best
-        /// one there is, and leave them there.
-        case settle
-    }
-
-    /// What worked, to start from next time.
-    struct Result: Equatable {
-        /// How far a position is from the distance to the right edge. The default was measured on
-        /// macOS 27.
-        var offset: CGFloat = 61
-        /// The space other icons take up between the added icons and these, when that can't be
+    /// A position that works. It keeps working while the icons around it come and go, until the
+    /// added icons are moved.
+    struct Spot: Equatable {
+        var position: CGFloat
+        /// The space other icons take up between the added icons and this spot, when that can't be
         /// avoided.
         var gap: CGFloat = 0
     }
 
+    enum Step: Equatable {
+        /// Put the blank item at `position` next.
+        case tryNext
+        case found(Spot)
+        /// macOS has no room to show the item.
+        case noRoom
+    }
+
+    /// How far a position usually is from the distance to the right edge, as measured on macOS 27.
+    private static let usualOffset: CGFloat = 61
     /// How far apart neighbouring icons can be and still count as side by side.
     private static let tolerance: CGFloat = 8
     /// The most to move by at once. A menu bar hider can push icons thousands of points away.
     private static let maxStep: CGFloat = 100
     private static let maxAttempts = 12
-    /// How often macOS can leave the icons out before there must be no room for them.
-    private static let maxHidden = 4
+    /// How often macOS can leave the item out before there must be no room for it.
+    private static let maxHidden = 3
 
     private(set) var position: CGFloat
-    /// Set once a search ends with something worth starting from next time.
-    private(set) var result: Result?
-    private let start: CGFloat
-    private var gap: CGFloat
-    private var distance: CGFloat
-    private let screen: NSRect
     /// The closest position known to land right of the added icons.
     private var tooFarRight: CGFloat?
-    /// The closest one known to land too far to their left, and by how much.
-    private var tooFarLeft: (position: CGFloat, gap: CGFloat)?
-    private var attempts = 0
+    /// The closest one known to land too far to their left.
+    private var tooFarLeft: Spot?
+    private(set) var attempts = 0
     private var hidden = 0
 
-    init(anchor: NSRect, screen: NSRect, last: Result = Result()) {
-        self.screen = screen
-        distance = screen.maxX - anchor.minX
-        start = max(1, distance - last.offset)
-        position = start
-        gap = last.gap
+    init(anchor: NSRect, screen: NSRect) {
+        position = Self.estimate(anchor: anchor, screen: screen)
     }
 
-    /// Takes in where the new icons landed. `new` has the ones macOS is showing, which can be none
-    /// when there's no room. `existing` are the ones that were already there.
-    mutating func landed(_ new: [NSRect], existing: [NSRect] = [], anchor: NSRect) -> Outcome {
-        let error = new.isEmpty ? -Self.maxStep : Self.error(of: new, existing: existing, anchor: anchor)
-        if !new.isEmpty {
-            // Icons to the left don't move the added ones, so this is where they really are.
-            if error <= Self.tolerance { distance = screen.maxX - anchor.minX }
-            if abs(error) <= Self.tolerance { return finish(.placed, gap: 0) }
-            if gap > 0, error < 0, -error <= gap + Self.tolerance { return finish(.placed, gap: gap) }
-        }
+    static func estimate(anchor: NSRect, screen: NSRect) -> CGFloat {
+        max(1, screen.maxX - anchor.minX - usualOffset)
+    }
 
+    /// Takes in where the blank item landed, or nil if macOS isn't showing it.
+    mutating func landed(_ item: NSRect?, existing: [NSRect] = [], anchor: NSRect) -> Step {
         attempts += 1
-        if new.isEmpty { hidden += 1 }
-        if hidden >= Self.maxHidden {
-            position = start
-            return .settle
+        // Items macOS is hiding are all reported at the same place, on top of each other.
+        let item = item.flatMap { min($0.maxX, anchor.maxX) - max($0.minX, anchor.minX) > Self.tolerance ? nil : $0 }
+        let error = item.map { Self.error(of: [$0], existing: existing, anchor: anchor) } ?? -Self.maxStep
+        if item == nil {
+            hidden += 1
+            if hidden >= Self.maxHidden { return .noRoom }
+        } else if error == 0 {
+            return .found(Spot(position: position))
         }
-        // macOS may have put them back where they were before instead of at the position asked
-        // for, so the first miss says nothing about the position.
-        if attempts == 1 { return .retry }
 
-        if error > 0 { tooFarRight = position } else { tooFarLeft = (position, new.isEmpty ? 0 : -error) }
+        if error > 0 { tooFarRight = position } else { tooFarLeft = Spot(position: position, gap: -error) }
         let isLast = attempts >= Self.maxAttempts
         switch (tooFarRight, tooFarLeft) {
         case let (right?, left?) where left.position - right < 1 || isLast:
-            position = left.position
-            return left.gap > 0 ? finish(.settle, gap: left.gap) : .settle
+            return .found(left)
         case let (right?, left?):
             position = (right + left.position) / 2
         default:
-            if isLast {
-                position = start
-                return .settle
-            }
+            if isLast { return .noRoom }
             position = max(1, position + min(max(error, -Self.maxStep), Self.maxStep))
         }
-        return .retry
+        return .tryNext
     }
 
-    private mutating func finish(_ outcome: Outcome, gap: CGFloat) -> Outcome {
-        result = Result(offset: distance - position, gap: gap)
-        return outcome
+    /// Whether new icons are beside the added ones, or as close as they can get.
+    static func isPlaced(_ new: [NSRect], existing: [NSRect] = [], anchor: NSRect, gap: CGFloat = 0) -> Bool {
+        let error = error(of: new, existing: existing, anchor: anchor)
+        return error == 0 || (gap > 0 && error < 0 && -error <= gap + tolerance)
     }
 
-    /// How far the new icons are from where they belong: positive when one is right of the added
-    /// icons, negative when one is too far left. Existing ones they can sit behind are allowed for.
+    /// How far new icons are from where they belong: positive when one is right of the added
+    /// icons, negative when one is too far left, 0 when they're in place. Existing ones they can
+    /// sit behind are allowed for.
     private static func error(of new: [NSRect], existing: [NSRect], anchor: NSRect) -> CGFloat {
         if let rightmost = new.map(\.maxX).max(), rightmost - anchor.minX > tolerance {
             return rightmost - anchor.minX
