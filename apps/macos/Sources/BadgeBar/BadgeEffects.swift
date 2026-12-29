@@ -58,7 +58,12 @@ final class BadgeEffects {
     }
 
     /// Records an item's current badge, starting its effect if the badge is new or went up.
-    func update(key: String, badge: Badge?, look: AnyHashable?, render: ((BadgeEffect, CGFloat) -> NSImage)?) {
+    /// `playsOnArrival` is whether that includes the badge an item first appears with.
+    func update(
+        key: String, badge: Badge?, look: AnyHashable?, playsOnArrival: Bool = true,
+        render: ((BadgeEffect, CGFloat) -> NSImage)?
+    ) {
+        let isArriving = entries[key] == nil
         var entry = entries[key] ?? Entry()
         let old = entry.badge
         entry.badge = badge
@@ -70,7 +75,7 @@ final class BadgeEffects {
         }
         if badge == nil || resolvedEffect == .off {
             entry.burstStart = nil
-        } else if isReady, Self.isNews(badge, after: old) {
+        } else if isReady, playsOnArrival || !isArriving, Self.isNews(badge, after: old) {
             entry.burstStart = Date()
         }
         entries[key] = entry

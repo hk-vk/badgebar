@@ -27,6 +27,26 @@ final class BadgeEffectsTests: XCTestCase {
         XCTAssertGreaterThan(drawn, before, "it carries on afterwards")
     }
 
+    func testAnItemCanArriveWithoutItsEffect() {
+        var drawn = 0
+        let effects = BadgeEffects(draw: { _, _ in drawn += 1 }, appearance: { _ in nil })
+        effects.effect = .pulse
+        effects.isReady = true
+        func update(_ label: String) {
+            effects.update(key: "auto.a", badge: Badge(label: label), look: label, playsOnArrival: false) { _, _ in
+                NSImage(size: NSSize(width: 18, height: 18))
+            }
+        }
+
+        update("1")
+        run(for: 0.3)
+        XCTAssertEqual(drawn, 0)
+
+        update("2")
+        run(for: 0.3)
+        XCTAssertGreaterThan(drawn, 1, "a higher count still plays")
+    }
+
     private func run(for seconds: TimeInterval) {
         RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds))
     }

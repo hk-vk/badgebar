@@ -76,6 +76,31 @@ final class AutoItemSearchTests: XCTestCase {
         XCTAssertLessThan(tries, 5)
     }
 
+    func testNarrowsDownPastPositionsMacOSHides() {
+        // Everything from 288 is hidden, and only 285 up to 288 is beside the added icon.
+        XCTAssertEqual(outcome(beside: 285..<288, hiddenFrom: 288), .found)
+    }
+
+    func testAHiddenPositionIsNeverTheAnswer() {
+        XCTAssertEqual(outcome(beside: 285..<285, hiddenFrom: 285), .noRoom)
+    }
+
+    private enum End { case found, noRoom }
+
+    private func outcome(beside: Range<CGFloat>, hiddenFrom: CGFloat) -> End? {
+        var search = AutoItemSearch(anchor: anchor, screen: screen)
+        for _ in 1...50 {
+            let position = search.position
+            let frame = beside.contains(position) ? icon(at: 967) : position >= hiddenFrom ? nil : icon(at: 1033)
+            switch search.landed(frame, anchor: anchor) {
+            case .tryNext: continue
+            case let .found(spot): return beside.contains(spot.position) ? .found : nil
+            case .noRoom: return .noRoom
+            }
+        }
+        return nil
+    }
+
     func testIconsStackedOnEachOtherAreHidden() {
         var search = AutoItemSearch(anchor: anchor, screen: screen)
         XCTAssertEqual(search.landed(anchor, anchor: anchor), .tryNext)

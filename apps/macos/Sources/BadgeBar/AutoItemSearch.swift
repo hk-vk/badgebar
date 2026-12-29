@@ -32,14 +32,17 @@ struct AutoItemSearch {
     /// The most to move by at once. A menu bar hider can push icons thousands of points away.
     private static let maxStep: CGFloat = 100
     private static let maxAttempts = 12
-    /// How often macOS can leave the item out before there must be no room for it.
+    /// How often macOS can hide the item before there must be no room for it, unless it did show up
+    /// on the right of the added icons.
     private static let maxHidden = 3
 
     private(set) var position: CGFloat
     /// The closest position known to land right of the added icons.
     private var tooFarRight: CGFloat?
-    /// The closest one known to land too far to their left.
-    private var tooFarLeft: Spot?
+    /// The closest one known to land too far to their left, or so far that macOS hides it.
+    private var tooFarLeft: CGFloat?
+    /// The closest one to their left that macOS does show.
+    private var fallback: Spot?
     private(set) var attempts = 0
     private var hidden = 0
 
@@ -57,25 +60,24 @@ struct AutoItemSearch {
         // Items macOS is hiding are all reported at the same place, on top of each other.
         let item = item.flatMap { min($0.maxX, anchor.maxX) - max($0.minX, anchor.minX) > Self.tolerance ? nil : $0 }
         let error = item.map { Self.error(of: [$0], existing: existing, anchor: anchor) } ?? -Self.maxStep
-        if item == nil {
-            hidden += 1
-            if hidden >= Self.maxHidden { return .noRoom }
-        } else if error == 0 {
-            return .found(Spot(position: position))
+        if error == 0 { return .found(Spot(position: position)) }
+        if error > 0 {
+            tooFarRight = position
+        } else {
+            tooFarLeft = position
+            if item == nil { hidden += 1 } else { fallback = Spot(position: position, gap: -error) }
         }
 
-        if error > 0 { tooFarRight = position } else { tooFarLeft = Spot(position: position, gap: -error) }
-        let isLast = attempts >= Self.maxAttempts
-        switch (tooFarRight, tooFarLeft) {
-        case let (right?, left?) where left.position - right < 1 || isLast:
-            return .found(left)
-        case let (right?, left?):
-            position = (right + left.position) / 2
-        default:
-            if isLast { return .noRoom }
+        var isDone = attempts >= Self.maxAttempts
+        if let tooFarRight, let tooFarLeft {
+            isDone = isDone || tooFarLeft - tooFarRight < 1
+            position = (tooFarRight + tooFarLeft) / 2
+        } else {
+            isDone = isDone || hidden >= Self.maxHidden
             position = max(1, position + min(max(error, -Self.maxStep), Self.maxStep))
         }
-        return .tryNext
+        guard isDone else { return .tryNext }
+        return fallback.map { .found($0) } ?? .noRoom
     }
 
     /// Whether new icons are beside the added ones, or as close as they can get.
