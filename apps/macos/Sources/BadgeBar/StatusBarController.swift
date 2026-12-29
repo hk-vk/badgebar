@@ -62,6 +62,8 @@ final class StatusBarController: NSObject {
     private var autoPending: [String] = []
     /// Auto items that were added while no added icon was on screen, so they could be anywhere.
     private var autoUnplaced: Set<String> = []
+    /// Whether the user is holding the mouse down in the menu bar, e.g. to ⌘-drag an icon.
+    private var isArranging = false
     /// Holds back auto items until the added icons they wait for are on screen, for a while.
     private var autoWait: (keys: [String], until: Date)?
     private var cancellables: Set<AnyCancellable> = []
@@ -80,6 +82,7 @@ final class StatusBarController: NSObject {
         self.checkForUpdates = checkForUpdates
         super.init()
         Self.forgetRenamedItems()
+        effects.isPaused = { [weak self] in self?.checkArranging() ?? false }
 
         // @Published fires before the value changes, so hop to the next runloop turn
         // and coalesce bursts of changes into one rebuild.
@@ -104,6 +107,7 @@ final class StatusBarController: NSObject {
     // MARK: - Building items
 
     func rebuild() {
+        guard !checkArranging() else { return }
         if monitor.isTrusted {
             let canRead = Permissions.hasFullDiskAccess
             store.refreshAcknowledged(current: monitor.badges) { id in
@@ -280,6 +284,41 @@ final class StatusBarController: NSObject {
         defaults.set(position, forKey: key)
     }
 
+    // MARK: - Dragging
+
+    /// Whether the mouse is held down on the menu bar. Changing an item while it's being dragged
+    /// makes it shake or drops it, so nothing changes until the button is up, even if the drag
+    /// leaves the menu bar.
+    private func checkArranging() -> Bool {
+        if isArranging { return true }
+        guard Self.isMouseHeld, Self.isMouseInMenuBar else { return false }
+        isArranging = true
+        waitForRelease()
+        return true
+    }
+
+    private func waitForRelease() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            guard let self else { return }
+            guard !Self.isMouseHeld else {
+                self.waitForRelease()
+                return
+            }
+            self.isArranging = false
+            self.rebuild()
+        }
+    }
+
+    private static var isMouseHeld: Bool { NSEvent.pressedMouseButtons & 1 != 0 }
+
+    private static var isMouseInMenuBar: Bool {
+        let mouse = NSEvent.mouseLocation
+        return NSScreen.screens.contains {
+            $0.frame.minX...$0.frame.maxX ~= mouse.x
+                && PreviewPopover.menuBarBottom(of: $0)...$0.frame.maxY ~= mouse.y
+        }
+    }
+
     // MARK: - Auto items
 
     private static let autoOffsetKey = "autoItemOffset"
@@ -369,6 +408,14 @@ final class StatusBarController: NSObject {
         let interval = 0.1
         DispatchQueue.main.asyncAfter(deadline: .now() + interval) { [weak self] in
             guard let self, var search = self.autoSearch else { return }
+            guard !self.checkArranging() else {
+                // With ⌘ down the user is putting icons where they want them, so leave them
+                // there. After any other click, carry on.
+                if !NSEvent.modifierFlags.contains(.command) { self.autoUnplaced.formUnion(self.autoPending) }
+                self.autoSearch = nil
+                self.autoPending = []
+                return
+            }
             self.autoPending.removeAll { self.items[$0] == nil }
             let new = self.autoPending.compactMap { self.items[$0] }
             guard !new.isEmpty, let anchor = Self.leftmost(of: self.slots.filter(\.isVisible)) else {

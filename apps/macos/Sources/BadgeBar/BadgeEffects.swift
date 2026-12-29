@@ -32,6 +32,8 @@ final class BadgeEffects {
     var repeats = false
     /// Off for the first rebuild, so badges that were already there at launch don't all play.
     var isReady = false
+    /// Leaves items alone while this is true, e.g. while the user drags one.
+    var isPaused: () -> Bool = { false }
 
     private static let cycle: TimeInterval = 0.8
     private static let burstCycles = 3.0
@@ -158,6 +160,10 @@ final class BadgeEffects {
     }
 
     private func tick() {
+        guard !isPaused() else {
+            schedule()
+            return
+        }
         let now = Date()
         for key in entries.keys where entries[key]?.render != nil {
             if isAnimating(key) || entries[key]?.shown != Self.plainFrame && entries[key]?.shown != nil {
