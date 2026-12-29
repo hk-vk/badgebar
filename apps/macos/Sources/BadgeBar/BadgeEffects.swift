@@ -32,6 +32,8 @@ final class BadgeEffects {
     var repeats = false
     /// Off for the first rebuild, so badges that were already there at launch don't all play.
     var isReady = false
+    /// Leaves items alone while this is true, e.g. while the user drags one.
+    var isPaused: () -> Bool = { false }
 
     private static let cycle: TimeInterval = 0.8
     private static let burstCycles = 3.0
@@ -56,7 +58,12 @@ final class BadgeEffects {
     }
 
     /// Records an item's current badge, starting its effect if the badge is new or went up.
-    func update(key: String, badge: Badge?, look: AnyHashable?, render: ((BadgeEffect, CGFloat) -> NSImage)?) {
+    /// `playsOnArrival` is whether that includes the badge an item first appears with.
+    func update(
+        key: String, badge: Badge?, look: AnyHashable?, playsOnArrival: Bool = true,
+        render: ((BadgeEffect, CGFloat) -> NSImage)?
+    ) {
+        let isArriving = entries[key] == nil
         var entry = entries[key] ?? Entry()
         let old = entry.badge
         entry.badge = badge
@@ -68,7 +75,7 @@ final class BadgeEffects {
         }
         if badge == nil || resolvedEffect == .off {
             entry.burstStart = nil
-        } else if isReady, Self.isNews(badge, after: old) {
+        } else if isReady, playsOnArrival || !isArriving, Self.isNews(badge, after: old) {
             entry.burstStart = Date()
         }
         entries[key] = entry
@@ -158,6 +165,10 @@ final class BadgeEffects {
     }
 
     private func tick() {
+        guard !isPaused() else {
+            schedule()
+            return
+        }
         let now = Date()
         for key in entries.keys where entries[key]?.render != nil {
             if isAnimating(key) || entries[key]?.shown != Self.plainFrame && entries[key]?.shown != nil {
